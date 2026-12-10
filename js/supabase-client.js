@@ -20,16 +20,27 @@ const SUPABASE_ANON_KEY = 'sb_publishable_WcW16KiTVaiEuaZ85KRVDg_KDsPH3II';
 // --- Step 2: create the Supabase client (one per page) ---
 // If the Supabase CDN failed to load, keep `supabase` null so the
 // helpers below throw a clear error instead of crashing the page.
-var supabase = null;
+// NOTE: the client variable is deliberately NOT called `supabase`.
+// A top-level `var supabase` in a classic <script> becomes
+// window.supabase and would overwrite the Supabase library global
+// loaded by js/supabase.min.js — that was the "Supabase is
+// unavailable" bug: the library was erased before it was ever used.
+var sbClient = null;
+var supabaseInitError = '';
 try {
-  supabase = window.supabase
-    ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
-    : null;
-} catch (e) { supabase = null; }
+  if (window.supabase) {
+    sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  } else {
+    supabaseInitError = 'Supabase library did not load (js/supabase.min.js was blocked or not found, and the backup copy did not load either).';
+  }
+} catch (e) {
+  sbClient = null;
+  supabaseInitError = 'Supabase could not start: ' + (e && e.message ? e.message : e);
+}
 
 function sbReady() {
-  if (!supabase) throw new Error('Supabase is unavailable right now. Check your connection and try again.');
-  return supabase;
+  if (!sbClient) throw new Error(supabaseInitError || 'Supabase is unavailable right now. Check your connection and try again.');
+  return sbClient;
 }
 
 // ============================================================
