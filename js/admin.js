@@ -7,6 +7,13 @@
    page: the admin session flag (sessionStorage "nestoraAdmin") is
    checked first, and anyone without it is sent back to
    admin-login.html.
+
+   Purchases: the dashboard first tries Supabase
+   (getAllPurchases) and shows those rows. The demo admin login
+   is NOT a Supabase account, so Supabase Row Level Security
+   returns no purchase rows for it — in that case the seeded demo
+   purchases below are shown instead, so the dashboard still has
+   data. A real Supabase admin account would see the live rows.
    ================================================================ */
 
 /* ---------- Admin session guard ---------- */
@@ -19,10 +26,10 @@ if (!adminSession()) {
   window.location.replace("admin-login.html");
 }
 
-/* ---------- Demo purchase data ---------- */
+/* ---------- Demo purchase data (fallback) ---------- */
 /* Sample purchase records, using real listings and prices from the site.
-   In a live site these would come from the server, not from this file. */
-var PURCHASES = [
+   Shown when Supabase returns no purchase rows (see header note). */
+var DEMO_PURCHASES = [
   { id: "NST-2026-001", property: "Sunlit 3 BHK off 100 Ft Road", locality: "Indiranagar", buyer: "Ananya Rao", seller: "Rohit Shetty", price: 14500000, date: "2026-12-08", status: "Completed" },
   { id: "NST-2026-002", property: "Courtyard villa with private pool deck", locality: "Whitefield", buyer: "Vikram Nair", seller: "Meera Iyer", price: 38500000, date: "2026-12-07", status: "Completed" },
   { id: "NST-2026-003", property: "Sky penthouse above Koramangala 5th Block", locality: "Koramangala", buyer: "Arjun Menon", seller: "Kavya Reddy", price: 42000000, date: "2026-12-06", status: "Pending" },
@@ -30,6 +37,8 @@ var PURCHASES = [
   { id: "NST-2026-005", property: "New-build villa in a low-density enclave", locality: "Yelahanka", buyer: "Divya Nambiar", seller: "Sanjay Gupta", price: 18500000, date: "2026-12-04", status: "Pending" },
   { id: "NST-2026-006", property: "Garden-facing independent house, Sector 2", locality: "HSR Layout", buyer: "Kiran Desai", seller: "Anil Kumar", price: 23500000, date: "2026-12-02", status: "Cancelled" }
 ];
+/* The list actually shown: demo rows until Supabase rows arrive. */
+var PURCHASES = DEMO_PURCHASES.slice();
 
 /* ---------- Helpers ---------- */
 function $(s) { return document.querySelector(s); }
@@ -40,14 +49,15 @@ function fmtPrice(n) {
 }
 /* Date as "08 Dec 2026". */
 function fmtDate(iso) {
-  var parts = iso.split("-");
+  var parts = String(iso || "").split("-");
   var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  if (parts.length < 3) return String(iso || "");
   return parts[2] + " " + months[Number(parts[1]) - 1] + " " + parts[0];
 }
 
 /* ---------- Summary counts ---------- */
 /* Totals are computed from the purchase list, not typed in by hand. */
-(function renderSummary() {
+function renderSummary() {
   var total = PURCHASES.length;
   var value = PURCHASES.reduce(function (sum, p) { return sum + p.price; }, 0);
   var pending = PURCHASES.filter(function (p) { return p.status === "Pending"; }).length;
@@ -56,10 +66,10 @@ function fmtDate(iso) {
   $("#sumValue").textContent = fmtPrice(value);
   $("#sumPending").textContent = pending;
   $("#sumCompleted").textContent = completed;
-})();
+}
 
 /* ---------- Purchases table ---------- */
-(function renderTable() {
+function renderTable() {
   var rows = PURCHASES.map(function (p) {
     return "<tr>"
       + "<td class=\"num\">" + p.id + "</td>"
@@ -72,6 +82,34 @@ function fmtDate(iso) {
       + "</tr>";
   }).join("");
   $("#purchaseRows").innerHTML = rows;
+}
+
+function renderAll() { renderSummary(); renderTable(); }
+renderAll();
+
+/* ---------- Load live purchases from Supabase ---------- */
+/* Supabase rows carry UUID ids and a joined property record; map
+   them to the table's shape. Empty results or any error leave the
+   demo rows in place, so the dashboard never goes blank. */
+(function loadSupabasePurchases() {
+  if (typeof getAllPurchases !== "function") return;
+  getAllPurchases().then(function (rows) {
+    if (!rows || !rows.length) return;
+    PURCHASES = rows.map(function (r) {
+      var prop = r.properties || {};
+      return {
+        id: "NST-" + String(r.id || "").slice(0, 8).toUpperCase(),
+        property: prop.title || "—",
+        locality: prop.locality || "—",
+        buyer: r.buyer_name || "—",
+        seller: r.seller_name || "—",
+        price: Number(r.price) || 0,
+        date: r.purchase_date || r.created_at || "",
+        status: r.status || "Pending"
+      };
+    });
+    renderAll();
+  }).catch(function () { /* keep the demo rows */ });
 })();
 
 /* ---------- Log out ---------- */

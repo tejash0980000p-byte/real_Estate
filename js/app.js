@@ -9,15 +9,31 @@
 
 /* ================= Auth session gate ================= */
 /* index.html is only shown after a successful login. The signed-in
-   user is kept in sessionStorage (key "nestoraUser"), so the
-   session lasts for this tab only and ends when the tab closes.
-   Without it, send the visitor back to login.html. */
+   user is cached in sessionStorage (key "nestoraUser"); buyer and
+   seller accounts themselves live in Supabase Auth, so a Supabase
+   session from an earlier visit also counts — it is restored here
+   from the user's profile row. Without any session, send the
+   visitor back to login.html. startApp() (defined at the bottom)
+   runs once the user is known. */
 function getSessionUser(){
   try{ return JSON.parse(sessionStorage.getItem("nestoraUser")||"null"); }
   catch(e){ return null; }
 }
 var sessionUser = getSessionUser();
-if(!sessionUser){ window.location.replace("login.html"); }
+var authResolved = !!sessionUser;
+if(!sessionUser){
+  if(typeof getCurrentProfile==="function"){
+    getCurrentProfile().then(function(profile){
+      if(!profile){ window.location.replace("login.html"); return; }
+      sessionUser={name:profile.full_name||profile.email,email:profile.email,role:profile.role};
+      try{ sessionStorage.setItem("nestoraUser",JSON.stringify(sessionUser)); }catch(e){}
+      authResolved=true;
+      startApp();
+    }).catch(function(){ window.location.replace("login.html"); });
+  }else{
+    window.location.replace("login.html");
+  }
+}
 
 
 "use strict";
@@ -405,10 +421,82 @@ $("#grid").addEventListener("keydown",function(e){
   if((e.key==="Enter"||e.key===" ")&&e.target.matches(".card-media")){e.preventDefault();openDetail(+e.target.dataset.open)}
 });
 
+/* ================= Supabase listings ================= */
+/* Seeded listings above are the fallback and the first paint.
+   Supabase rows are merged in after that: a row that matches a
+   seeded listing (same title, locality and buy/rent) only adds
+   its Supabase id (`sbId`) to the local copy, so saving it and
+   booking a visit can be stored in Supabase too. Any other row
+   (a listing a user posted) is added as a new card. Rows get
+   local numeric ids, because card handlers read ids as numbers;
+   the Supabase UUID lives in `sbId`. */
+var SB_ID_BASE = 10000;
+function mapSbProperty(row, n){
+  var isRent = row.listing_type === "rent";
+  return {
+    id: SB_ID_BASE + n, sbId: row.id,
+    mode: isRent ? "rent" : "buy",
+    type: row.property_type || "Apartment",
+    title: row.title, locality: row.locality,
+    price: Number(isRent ? (row.monthly_rent || row.price || 0) : (row.price || 0)),
+    area: Number(row.area_sqft) || 0,
+    bhk: Number(row.bhk) || 1, baths: Number(row.baths) || 1, balconies: 1,
+    floor: row.floor || "—", furnishing: row.furnishing || "Unfurnished",
+    possession: row.possession || "Ready to Move",
+    maintenance: Number(row.maintenance) || 0,
+    deposit: Number(row.deposit) || null,
+    walk: 75, landmarks: (row.locality || "") + ", Bengaluru",
+    listed: 0, verified: false, mine: false,
+    amenities: [], images: [IMG.p25, IMG.p07, IMG.p05, IMG.p24],
+    desc: row.description || "",
+    highlights: ["Listed on Nestora", "Site visits available on request"]
+  };
+}
+function syncSupabaseProperties(){
+  if(typeof getProperties !== "function") return;
+  var me = null;
+  var getMe = (typeof getCurrentUser === "function")
+    ? getCurrentUser().catch(function(){ return null; })
+    : Promise.resolve(null);
+  getMe.then(function(u){ me = u; return getProperties(); }).then(function(rows){
+    if(!rows || !rows.length) return;
+    var added = 0, changed = false, nextId = SB_ID_BASE;
+    properties.forEach(function(p){ if(p.id >= nextId) nextId = p.id + 1; });
+    rows.forEach(function(row){
+      var isRent = row.listing_type === "rent";
+      var match = properties.find(function(p){
+        return p.title && row.title
+          && p.title.trim().toLowerCase() === String(row.title).trim().toLowerCase()
+          && p.locality === row.locality
+          && p.mode === (isRent ? "rent" : "buy");
+      });
+      if(match){
+        match.sbId = row.id;
+        if(me && row.seller_id === me.id && !match.mine){ match.mine = true; changed = true; }
+        return;
+      }
+      var p = mapSbProperty(row, nextId - SB_ID_BASE);
+      nextId++;
+      if(me && row.seller_id === me.id) p.mine = true;
+      properties.push(p);
+      added++;
+    });
+    if(added || changed) render();
+  }).catch(function(){ /* Supabase unavailable — seeded listings stay */ });
+}
+
 /* ================= Saved ================= */
 function toggleSave(id){
-  if(saved.has(id)){saved.delete(id);toast("Removed from saved properties")}
-  else{saved.add(id);toast("Saved — find it under Saved in the top bar")}
+  var p = byId(id);
+  if(saved.has(id)){
+    saved.delete(id);
+    toast("Removed from saved properties");
+    if(p && p.sbId && typeof unsaveProperty === "function") unsaveProperty(p.sbId).catch(function(){});
+  } else {
+    saved.add(id);
+    toast("Saved — find it under Saved in the top bar");
+    if(p && p.sbId && typeof saveProperty === "function") saveProperty(p.sbId).catch(function(){});
+  }
   render(); renderSaved();
 }
 function updateSavedCount(){$("#savedCount").textContent=saved.size}
@@ -438,7 +526,11 @@ function renderSaved(){
     el.addEventListener("click",function(){toggleCompare(+el.dataset.savedCompare);renderSaved()});
   });
   $("#savedBody").querySelectorAll("[data-saved-remove]").forEach(function(el){
-    el.addEventListener("click",function(){saved.delete(+el.dataset.savedRemove);render();renderSaved()});
+    el.addEventListener("click",function(){
+      var rp = byId(+el.dataset.savedRemove);
+      if(rp && rp.sbId && typeof unsaveProperty === "function") unsaveProperty(rp.sbId).catch(function(){});
+      saved.delete(+el.dataset.savedRemove);render();renderSaved();
+    });
   });
 }
 function closeSaved(){$("#savedWrap").classList.remove("open")}
@@ -625,6 +717,11 @@ function renderCalc(p){
     visitOk.classList.add("show");
     visitBtn.textContent="Visit booked ✓";
     toast("Site visit booked — "+nice+", "+slot);
+    /* Store the visit in Supabase when this listing has a
+       Supabase id; the local confirmation above already shows. */
+    if(p.sbId && typeof bookSiteVisit === "function"){
+      bookSiteVisit({ propertyId: p.sbId, visitDate: date, visitTime: slot }).catch(function(){});
+    }
     visitOk.scrollIntoView({behavior:"smooth",block:"nearest"});
   });
 }
@@ -823,6 +920,20 @@ function publishPost(){
     highlights:["Just listed on Nestora","Owner-posted listing","Site visits available on request"]
   };
   properties.unshift(p);
+  /* Save the listing in Supabase too, so it survives closing the
+     site and shows up for other visitors. If Supabase is
+     unavailable or the user is not signed in there, the listing
+     still works locally for this session. */
+  if(typeof postProperty === "function"){
+    postProperty({
+      title: p.title, locality: p.locality, property_type: p.type,
+      listing_type: p.mode, price: p.mode === "rent" ? null : p.price,
+      monthly_rent: p.mode === "rent" ? p.price : null,
+      bhk: p.bhk, baths: p.baths, area_sqft: p.area, floor: p.floor,
+      furnishing: p.furnishing, possession: p.possession,
+      maintenance: p.maintenance, deposit: p.deposit, description: p.desc
+    }).then(function(row){ if(row) p.sbId = row.id; }).catch(function(){});
+  }
   closeOverlay($("#postOverlay"));
   state.mode=p.mode;
   $("#modeBuy").classList.toggle("on",p.mode==="buy"); $("#modeRent").classList.toggle("on",p.mode==="rent");
@@ -833,31 +944,44 @@ function publishPost(){
 }
 
 /* ================= Init ================= */
-fillBudgets();
-render();
+/* First paint uses the seeded listings, then Supabase rows are
+   merged in (see syncSupabaseProperties). startApp runs once the
+   signed-in user is known — immediately when the session cache
+   exists, or after the Supabase session check above resolves. */
+var appStarted = false;
+function startApp(){
+  if(appStarted) return; appStarted = true;
+  fillBudgets();
+  render();
 
-/* ================= Session user chip & log out ================= */
-/* Shows the signed-in user's initials and name in the top bar, and
-   logs out by clearing the session user and returning to the
-   login page. (Replaces the old in-page auth gate.) */
-if(sessionUser){
-  var initials=sessionUser.name.trim().split(/\s+/).slice(0,2).map(function(w){return w.charAt(0).toUpperCase()}).join("");
-  $("#userAvatar").textContent=initials||"N";
-  $("#userName").textContent=sessionUser.name;
-  $("#userChip").hidden=false;
-  $("#logoutBtn").hidden=false;
+  /* ---- Session user chip & log out ---- */
+  /* Shows the signed-in user's initials and name in the top bar,
+     and logs out by clearing the Supabase session and the cached
+     user, then returning to the login page. */
+  if(sessionUser){
+    var initials = sessionUser.name.trim().split(/\s+/).slice(0, 2).map(function(w){ return w.charAt(0).toUpperCase(); }).join("");
+    $("#userAvatar").textContent = initials || "N";
+    $("#userName").textContent = sessionUser.name;
+    $("#userChip").hidden = false;
+    $("#logoutBtn").hidden = false;
+  }
+  /* Sellers land on My Listings first: show the listings they have
+     posted, instead of the full Buy feed. Posting itself is open
+     to every signed-in user through the Post a Property button. */
+  if(sessionUser && sessionUser.role === "seller"){
+    showMyListings(false);
+    toast("Welcome back — your listings are under My Listings");
+  }
+  $("#logoutBtn").addEventListener("click", function(){
+    try{ sessionStorage.setItem("nestoraLastEmail", JSON.stringify(sessionUser ? sessionUser.email : "")); }catch(e){}
+    try{ sessionStorage.removeItem("nestoraUser"); }catch(e){}
+    if(typeof logOutUser === "function"){ logOutUser().catch(function(){}); }
+    document.querySelectorAll(".overlay.open").forEach(closeOverlay);
+    closeSaved();
+    window.location.replace("login.html");
+  });
+
+  /* ---- Merge Supabase listings (user-posted ones) ---- */
+  syncSupabaseProperties();
 }
-/* Sellers land on My Listings first: show the listings they have
-   posted, instead of the full Buy feed. Posting itself is open
-   to every signed-in user through the Post a Property button. */
-if(sessionUser&&sessionUser.role==="seller"){
-  showMyListings(false);
-  toast("Welcome back — your listings are under My Listings");
-}
-$("#logoutBtn").addEventListener("click",function(){
-  try{ sessionStorage.setItem("nestoraLastEmail", JSON.stringify(sessionUser?sessionUser.email:"")); }catch(e){}
-  try{ sessionStorage.removeItem("nestoraUser"); }catch(e){}
-  document.querySelectorAll(".overlay.open").forEach(closeOverlay);
-  closeSaved();
-  window.location.replace("login.html");
-});
+if(authResolved) startApp();

@@ -70,7 +70,7 @@
           <div class="auth-err" id="authErr" role="alert"></div>
           <button type="submit" class="btn btn-primary auth-submit" id="authSubmit">Sign up</button>
           <p class="auth-switch"><span id="authSwitchText">Already have an account?</span> <button type="button" id="authSwitch">Log in</button></p>
-          <p class="auth-note">Demo login — the account works until you close this page and is not saved for your next visit.</p>
+          <p class="auth-note">Your account is saved securely — log in again anytime, on any device.</p>
           <p class="auth-roles">Not a buyer? <a href="seller-login.html">Seller log in</a> · <a href="admin-login.html">Admin log in</a></p>
         </form>
       </div>
@@ -79,6 +79,8 @@
 </section>
 
 <!-- Shared login / signup logic (role-aware) -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="js/supabase-client.js"></script>
 <script src="js/auth.js"></script>
 </body>
 </html>

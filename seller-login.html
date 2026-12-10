@@ -61,7 +61,7 @@
           <div class="auth-err" id="authErr" role="alert"></div>
           <button type="submit" class="btn btn-primary auth-submit" id="authSubmit">Log in</button>
           <p class="auth-switch"><span id="authSwitchText">New to Nestora?</span> <button type="button" id="authSwitch">Create an account</button></p>
-          <p class="auth-note">Demo login — the account works until you close this page and is not saved for your next visit.</p>
+          <p class="auth-note">Your account is saved securely — log in again anytime, on any device.</p>
           <p class="auth-roles">Not a seller? <a href="buyer-login.html">Buyer log in</a> · <a href="admin-login.html">Admin log in</a></p>
         </form>
       </div>
@@ -70,6 +70,8 @@
 </section>
 
 <!-- Shared login / signup logic (role-aware) -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="js/supabase-client.js"></script>
 <script src="js/auth.js"></script>
 </body>
 </html>

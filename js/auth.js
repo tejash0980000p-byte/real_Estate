@@ -4,19 +4,21 @@
    Used by buyer-login.html, buyer-signup.html, seller-login.html,
    seller-signup.html, admin-login.html and login.html (role choice).
 
-   Session-only accounts, as in the original single-file site:
-   accounts are kept in sessionStorage, so they last for this tab
-   session only. Closing the tab or browser clears them, and they
-   are NOT saved for your next visit. The login screens say so.
+   Buyer / seller accounts are real Supabase accounts now:
+   sign up and log in go through Supabase Auth, and the name,
+   email and role are stored in the `profiles` table, so accounts
+   survive closing and reopening the site. The signed-in user is
+   also cached in sessionStorage (key "nestoraUser") so index.html
+   can show the user's name without waiting on a network call.
 
    Roles: "buyer" and "seller" accounts are created on their own
    signup pages and can only log in on the matching login page.
    "admin" is a fixed demo account (see admin-login.html) and is
-   checked in code below; it never goes through the signup flow.
+   checked in code below; it never goes through the signup flow
+   and is NOT a Supabase account.
    ================================================================ */
 
-/* ---------- Storage (session-only) ---------- */
-var ACCOUNTS_KEY = "nestoraAccounts";  /* email -> {name, email, password, role} */
+/* ---------- Storage (session cache only — accounts live in Supabase) ---------- */
 var USER_KEY = "nestoraUser";          /* {name, email, role} of the signed-in user */
 var LAST_EMAIL_KEY = "nestoraLastEmail";
 var ADMIN_KEY = "nestoraAdmin";        /* {email, role:"admin"} for the admin session */
@@ -32,8 +34,6 @@ function storeSet(key, value) {
   try { sessionStorage.setItem(key, JSON.stringify(value)); }
   catch (e) { memStore[key] = value; }
 }
-function getAccounts() { return storeGet(ACCOUNTS_KEY) || {}; }
-function saveAccounts(accounts) { storeSet(ACCOUNTS_KEY, accounts); }
 
 /* ---------- Which page is this? ---------- */
 /* The form carries its role: <form id="authForm" data-role="buyer">.
@@ -72,6 +72,16 @@ function clearAuthError() {
 (function alreadySignedIn() {
   if (storeGet(USER_KEY)) { window.location.replace("index.html"); return; }
   if (storeGet(ADMIN_KEY)) { window.location.replace("admin.html"); return; }
+  /* No cached user: a Supabase session may still exist from an
+     earlier visit (Supabase keeps its own session). If so, restore
+     the cached user from the profile and go to the site. */
+  if (typeof getCurrentProfile === "function") {
+    getCurrentProfile().then(function (profile) {
+      if (!profile) return;
+      storeSet(USER_KEY, { name: profile.full_name || profile.email, email: profile.email, role: profile.role });
+      window.location.replace("index.html");
+    }).catch(function () { /* no Supabase session — stay on this page */ });
+  }
 })();
 
 /* ---------- Prefill the email used last time (after a log out) ---------- */
@@ -116,7 +126,15 @@ if (authForm && AUTH_ROLE !== "admin") {
   });
 })();
 
-/* ---------- Sign up / log in ---------- */
+/* ---------- Sign up / log in (Supabase Auth) ---------- */
+/* After a successful log in, the profile row decides the role, the
+   cached session user is stored, and the user goes to index.html. */
+function finishLogin(profile, email) {
+  storeSet(USER_KEY, { name: profile.full_name || email, email: email, role: profile.role });
+  storeSet(LAST_EMAIL_KEY, email);
+  window.location.replace("index.html");
+}
+
 if (authForm) {
   authForm.addEventListener("submit", function (e) {
     e.preventDefault();
@@ -142,7 +160,7 @@ if (authForm) {
       return;
     }
 
-    /* ----- Admin: fixed demo account, no signup ----- */
+    /* ----- Admin: fixed demo account, no signup, no Supabase ----- */
     if (AUTH_ROLE === "admin") {
       if (email !== ADMIN_EMAIL) {
         authError("No admin account found for this email.", $("#authEmail"));
@@ -157,47 +175,86 @@ if (authForm) {
       return;
     }
 
-    /* ----- Buyer / seller ----- */
-    var accounts = getAccounts();
+    /* ----- Buyer / seller: Supabase Auth ----- */
+    var submitBtn = authForm.querySelector("[type=submit]");
+    if (submitBtn) submitBtn.disabled = true;
+
+    function done() { if (submitBtn) submitBtn.disabled = false; }
+
     if (AUTH_MODE === "signup") {
       if (name.length < 2) {
         authError("Please enter your full name.", $("#authName"));
+        done();
         return;
       }
       if (confirm !== password) {
         authError("The two passwords do not match.", $("#authConfirm"));
+        done();
         return;
       }
-      if (accounts[email]) {
-        authError("An account with this email already exists — log in instead.", $("#authEmail"));
-        return;
-      }
-      accounts[email] = { name: name, email: email, password: password, role: AUTH_ROLE };
-      saveAccounts(accounts);
-      storeSet(USER_KEY, { name: name, email: email, role: AUTH_ROLE });
-      window.location.replace("index.html");
+      signUpUser({ fullName: name, email: email, password: password, role: AUTH_ROLE })
+        .then(function () {
+          /* New account created. Log straight in when the project
+             does not ask for email confirmation; otherwise tell
+             the user to confirm their email first. */
+          return logInUser(email, password);
+        })
+        .then(function () { return ensureProfile(); })
+        .then(function (profile) {
+          if (!profile) {
+            authError("We couldn't find your account details. Please log in.", $("#authEmail"));
+            done();
+            return;
+          }
+          finishLogin(profile, email);
+        })
+        .catch(function (err) {
+          done();
+          var msg = (err && err.message) || "Something went wrong. Please try again.";
+          if (/already registered|already exists|already in use/i.test(msg)) {
+            authError("An account with this email already exists — log in instead.", $("#authEmail"));
+          } else if (/email not confirmed|confirm your email/i.test(msg)) {
+            authError("Account created — check your email for a confirmation link, then log in.", $("#authEmail"));
+          } else {
+            authError(msg, $("#authEmail"));
+          }
+        });
     } else {
-      var user = accounts[email];
-      if (!user) {
-        authError("No account found for this email. Create an account first, then log in.", $("#authEmail"));
-        return;
-      }
-      /* An account can only log in on its own role's page. */
-      var userRole = user.role || "buyer";
-      if (userRole !== AUTH_ROLE) {
-        authError(
-          "This is a " + userRole + " account. Please use the " +
-          userRole.charAt(0).toUpperCase() + userRole.slice(1) + " log in page instead.",
-          $("#authEmail")
-        );
-        return;
-      }
-      if (user.password !== password) {
-        authError("That password is not correct for this email. Please try again.", $("#authPassword"));
-        return;
-      }
-      storeSet(USER_KEY, { name: user.name, email: user.email, role: userRole });
-      window.location.replace("index.html");
+      logInUser(email, password)
+        .then(function () { return ensureProfile(); })
+        .then(function (profile) {
+          if (!profile) {
+            authError("No account found for this email. Create an account first, then log in.", $("#authEmail"));
+            done();
+            return;
+          }
+          /* An account can only log in on its own role's page. */
+          var userRole = profile.role || "buyer";
+          if (userRole !== AUTH_ROLE) {
+            logOutUser().catch(function () {});
+            authError(
+              "This is a " + userRole + " account. Please use the " +
+              userRole.charAt(0).toUpperCase() + userRole.slice(1) + " log in page instead.",
+              $("#authEmail")
+            );
+            done();
+            return;
+          }
+          finishLogin(profile, email);
+        })
+        .catch(function (err) {
+          done();
+          var msg = (err && err.message) || "Something went wrong. Please try again.";
+          if (/invalid login credentials|invalid email or password/i.test(msg)) {
+            /* Supabase does not say whether the email or the
+               password was wrong, so keep the old wording. */
+            authError("That password is not correct for this email. Please try again.", $("#authPassword"));
+          } else if (/email not confirmed|confirm your email/i.test(msg)) {
+            authError("Please confirm your email first — check your inbox for the confirmation link.", $("#authEmail"));
+          } else {
+            authError(msg, $("#authEmail"));
+          }
+        });
     }
   });
 }
