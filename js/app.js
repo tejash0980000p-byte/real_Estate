@@ -1118,9 +1118,18 @@ function publishPost(){
     $("#modeBuy").setAttribute("aria-selected",p.mode==="buy"); $("#modeRent").setAttribute("aria-selected",p.mode==="rent");
     fillBudgets();
     showMyListings(true);
-    toast(savedToServer
-      ? "Your listing is live — find it anytime under My Listings"
-      : "Saved on this device only — it could not be saved to the server, so buyers can't see it yet. Check your connection and that you are logged in, then post again.");
+    /* A price outside the range buyers browse by default is still
+       saved, but the price filter will hide it from buyers until
+       they widen their budget — warn the seller now, while they
+       can still fix the price, instead of leaving them wondering
+       why buyers can't see it. */
+    var range = RANGES[p.mode];
+    var outOfRange = p.price < range.min || p.price > range.max;
+    toast(!savedToServer
+      ? "Saved on this device only — it could not be saved to the server, so buyers can't see it yet. Check your connection and that you are logged in, then post again."
+      : outOfRange
+      ? "Your listing is live, but its price is outside the usual browse range (" + fmtShort(p.mode, range.min) + " – " + fmtShort(p.mode, range.max) + (p.mode === "rent" ? "/mo" : "") + "), so buyers with default filters won't see it. Re-post with a price in that range, or ask buyers to widen the budget."
+      : "Your listing is live — find it anytime under My Listings");
   }
   /* Save the listing in Supabase too, so it survives closing the
      site and shows up for other visitors. If Supabase is
