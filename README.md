@@ -114,8 +114,3 @@ Nestora is deployed on Vercel: [nestora-gilt.vercel.app](https://nestora-gilt.ve
 Nestora currently displays sample listings for demonstration purposes. Verify price and details with the seller or agent before transacting.
 
 ---
-
-## 👤 Author
-
-**Thulasi G T**
-B.Tech Computer Science and IT, REVA University, Bengaluru
