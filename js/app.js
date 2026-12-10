@@ -1106,10 +1106,27 @@ function publishPost(){
     highlights:["Just listed on Nestora","Owner-posted listing","Site visits available on request"]
   };
   properties.unshift(p);
+  /* Finish posting: close the form and tell the seller the truth
+     about where the listing is. The listing is only visible to
+     buyers once Supabase has saved it — a failed save must never
+     be reported as "live", or the seller thinks buyers can see a
+     listing that only exists in this browser. */
+  function finishPost(savedToServer){
+    closeOverlay($("#postOverlay"));
+    state.mode=p.mode;
+    $("#modeBuy").classList.toggle("on",p.mode==="buy"); $("#modeRent").classList.toggle("on",p.mode==="rent");
+    $("#modeBuy").setAttribute("aria-selected",p.mode==="buy"); $("#modeRent").setAttribute("aria-selected",p.mode==="rent");
+    fillBudgets();
+    showMyListings(true);
+    toast(savedToServer
+      ? "Your listing is live — find it anytime under My Listings"
+      : "Saved on this device only — it could not be saved to the server, so buyers can't see it yet. Check your connection and that you are logged in, then post again.");
+  }
   /* Save the listing in Supabase too, so it survives closing the
      site and shows up for other visitors. If Supabase is
      unavailable or the user is not signed in there, the listing
-     still works locally for this session. */
+     still works locally for this session — but the seller is told
+     so, instead of hearing that it is live. */
   if(typeof postProperty === "function"){
     postProperty({
       title: p.title, locality: p.locality, property_type: p.type,
@@ -1118,15 +1135,10 @@ function publishPost(){
       bhk: p.bhk, baths: p.baths, area_sqft: p.area, floor: p.floor,
       furnishing: p.furnishing, possession: p.possession,
       maintenance: p.maintenance, deposit: p.deposit, description: p.desc
-    }).then(function(row){ if(row) p.sbId = row.id; }).catch(function(){});
+    }).then(function(row){ if(row) p.sbId = row.id; finishPost(true); }).catch(function(){ finishPost(false); });
+  } else {
+    finishPost(false);
   }
-  closeOverlay($("#postOverlay"));
-  state.mode=p.mode;
-  $("#modeBuy").classList.toggle("on",p.mode==="buy"); $("#modeRent").classList.toggle("on",p.mode==="rent");
-  $("#modeBuy").setAttribute("aria-selected",p.mode==="buy"); $("#modeRent").setAttribute("aria-selected",p.mode==="rent");
-  fillBudgets();
-  showMyListings(true);
-  toast("Your listing is live — find it anytime under My Listings");
 }
 
 /* ================= Init ================= */
