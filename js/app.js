@@ -129,6 +129,81 @@ function fmtShort(mode,v){
 }
 function ppsf(p){return p.price/p.area}
 function fmtPpsf(p){return "₹"+Math.round(ppsf(p)).toLocaleString("en-IN")+"/sq.ft"+(p.mode==="rent"?"/mo":"")}
+
+/* ================= BS Detector — hidden-cost check ================= */
+/* Locality average ₹/sq.ft, grouped by mode (buy/rent) + locality,
+   computed live from the listings currently on the page — so a
+   user-posted listing or a Supabase row moves the average too.
+   With the seeded data each locality has one listing per mode,
+   so its average is its own price; the check still catches the
+   deposit red flags, and it bites on price as soon as a locality
+   has two or more listings to compare. */
+function localityAvgPpsf(mode,locality){
+  var group=properties.filter(function(p){return p.mode===mode&&p.locality===locality&&p.area>0});
+  if(!group.length) return 0;
+  var sum=group.reduce(function(s,p){return s+ppsf(p)},0);
+  return sum/group.length;
+}
+/* Standard EMI: price, down-payment %, annual rate %, years. */
+function calcEMI(price,downPct,ratePct,yrs){
+  var loan=price*(1-downPct/100), r=ratePct/1200, n=yrs*12;
+  return r>0?loan*r*Math.pow(1+r,n)/(Math.pow(1+r,n)-1):loan/n;
+}
+/* One listing, checked: price vs locality average, predatory
+   deposit (rent), and the true monthly burn. Returns the badge
+   plus the numbers the cards, detail view and compare matrix use. */
+function analyzeListing(p){
+  var avg=localityAvgPpsf(p.mode,p.locality), pp=ppsf(p);
+  var pct=avg>0?(pp-avg)/avg*100:0;
+  var flags=[];
+  if(pct>12) flags.push("Priced "+Math.round(pct)+"% above the "+p.locality+" average");
+  if(p.mode==="rent"&&p.deposit&&p.deposit>p.price*5)
+    flags.push("Deposit of "+inr(p.deposit)+" is over 5× the monthly rent");
+  var burn=p.mode==="buy"?calcEMI(p.price,20,8.5,20)+(p.maintenance||0):p.price+(p.maintenance||0);
+  var badge=flags.length>=2?"Red Flag":flags.length===1?"Watch Out":"Fair Deal";
+  var badgeClass=flags.length>=2?"deal-red":flags.length===1?"deal-watch":"deal-fair";
+  var unit="/sq.ft"+(p.mode==="rent"?"/mo":"");
+  var verdictText="₹"+Math.round(pp).toLocaleString("en-IN")+unit
+    +(avg>0?(Math.abs(pct)<0.5?" — at the "+p.locality+" average":(pct>0?" — "+Math.round(pct)+"% above":" — "+Math.round(-pct)+"% below")+" the "+p.locality+" average (₹"+Math.round(avg).toLocaleString("en-IN")+unit+")"):"");
+  return {avg:avg,pct:pct,overpriced:pct>12,flags:flags,burn:burn,badge:badge,badgeClass:badgeClass,verdictText:verdictText};
+}
+function dealBadgeHTML(a){
+  return '<span class="deal-badge '+a.badgeClass+'">'+a.badge+'</span>';
+}
+/* Full BS Detector box shown inside the detail modal. */
+function dealBoxHTML(p){
+  var a=analyzeListing(p);
+  return '<div class="deal-box num"><div class="deal-box-head">'+dealBadgeHTML(a)
+   +'<span class="deal-burn">True monthly burn <b>'+inr(a.burn)+'/mo</b></span></div>'
+   +'<div class="deal-verdict">'+esc(a.verdictText)+'</div>'
+   +(a.flags.length?'<ul class="deal-flags">'+a.flags.map(function(f){return '<li>⚠ '+esc(f)+'</li>'}).join("")+'</ul>'
+     :'<div class="deal-verdict" style="margin-top:4px">No red flags on this listing.</div>')
+   +'</div>';
+}
+
+/* ================= Offers (local demo state) ================= */
+/* Offers a visitor places are kept here and in localStorage
+   ("nestoraOffers") so seeded listings work in the demo too, and
+   so admin.html on the same site can show them. A record that
+   also landed in Supabase carries sbRowId, so the admin page can
+   de-duplicate it against the live purchase rows. */
+function loadOffers(){
+  var map={};
+  try{
+    var rows=JSON.parse(localStorage.getItem("nestoraOffers")||"[]");
+    rows.forEach(function(r){ (map[r.propertyId]=map[r.propertyId]||[]).push(r); });
+  }catch(e){}
+  return map;
+}
+function saveOffers(){
+  try{
+    var rows=[];
+    Object.keys(offersById).forEach(function(k){ rows=rows.concat(offersById[k]); });
+    localStorage.setItem("nestoraOffers",JSON.stringify(rows));
+  }catch(e){}
+}
+var offersById=loadOffers();
+function offersFor(id){return offersById[id]||[]}
 var ICONS={
  bed:'<svg class="ic" viewBox="0 0 24 24"><path d="M3 18v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6"/><path d="M3 18h18"/><path d="M3 21v-3M21 21v-3"/><path d="M6 10V7a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v3"/></svg>',
  bath:'<svg class="ic" viewBox="0 0 24 24"><path d="M4 12h16v2a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M6 12V5a2 2 0 0 1 4 0"/><path d="M7 21l-1 1M17 21l1 1"/></svg>',
@@ -189,6 +264,7 @@ function priceNarrowed(){var r=RANGES[state.mode];return state.priceMin>r.min||s
 /* ================= Cards ================= */
 function cardHTML(p){
   var idx=carouselIdx[p.id]||0;
+  var deal=analyzeListing(p);
   var imgs=p.images.map(function(src,i){return '<img src="'+src+'" alt="'+esc(p.title)+' — photo '+(i+1)+'" loading="lazy">'}).join("");
   var dots=p.images.map(function(_,i){return '<button data-dot="'+i+'" class="'+(i===idx?"on":"")+'" aria-label="Photo '+(i+1)+' of '+esc(p.title)+'"></button>'}).join("");
   var inCompare=compareIds.indexOf(p.id)>-1;
@@ -207,6 +283,7 @@ function cardHTML(p){
    +'<h3 data-open="'+p.id+'">'+esc(p.title)+'</h3>'
    +'<div class="locality">'+ICONS.pin+esc(p.locality)+', Bengaluru · '+esc(p.type)+'</div>'
    +'<div class="spec-row num"><span>'+ICONS.bed+p.bhk+' BHK</span><span>'+ICONS.bath+p.baths+' Bath'+(p.baths>1?"s":"")+'</span><span>'+ICONS.area+p.area.toLocaleString("en-IN")+' sq.ft</span></div>'
+   +'<div class="deal-row num">'+dealBadgeHTML(deal)+'<span class="deal-burn">True cost '+inr(deal.burn)+'/mo</span>'+(deal.flags.length?'<span class="deal-flag-note">'+deal.flags.length+' flag'+(deal.flags.length>1?"s":"")+'</span>':"")+'</div>'
    +'<div class="card-foot">'
    +'<button class="compare-btn'+(inCompare?" on":"")+'" data-compare="'+p.id+'" aria-pressed="'+inCompare+'">'+(inCompare?"✓ In Compare":"+ Compare")+'</button>'
    +'<button class="btn details-btn" data-open="'+p.id+'">View details</button>'
@@ -541,7 +618,7 @@ $("#savedBg").addEventListener("click",closeSaved);
 /* ================= Compare dock ================= */
 function toggleCompare(id){
   var i=compareIds.indexOf(id);
-  if(i>-1) compareIds.splice(i,1);
+  if(i>-1){ compareIds.splice(i,1); vetoed.delete(id); }
   else{
     if(compareIds.length>=4){toast("You can compare up to 4 properties — remove one first");return}
     compareIds.push(id);
@@ -566,7 +643,7 @@ function renderDock(){
     b.addEventListener("click",function(){toggleCompare(+b.dataset.dockRemove)});
   });
 }
-$("#dockClear").addEventListener("click",function(){compareIds=[];render()});
+$("#dockClear").addEventListener("click",function(){compareIds=[];vetoed.clear();render()});
 $("#compareNow").addEventListener("click",function(){openCompare()});
 
 /* ================= Overlays ================= */
@@ -604,6 +681,7 @@ function openDetail(id){
    +'<div class="detail-top"><div><h2>'+esc(p.title)+'</h2>'
    +'<div class="locality">'+ICONS.pin+esc(p.locality)+', Bengaluru · '+esc(p.landmarks)+'</div></div>'
    +'<div class="detail-price num"><span class="price">'+fmtPrice(p)+'</span><div class="ppsf">'+fmtPpsf(p)+'</div></div></div>'
+   +dealBoxHTML(p)
    +'<div class="detail-grid"><div>'
    +'<div class="fact-grid num">'+facts.map(function(f){return '<div class="fact"><span>'+f[0]+'</span><b>'+esc(f[1])+'</b></div>'}).join("")+'</div>'
    +'<h3>About this home</h3><p>'+esc(p.desc)+'</p>'
@@ -646,43 +724,58 @@ function renderCalc(p){
      +sliderRow("down","Down payment",5,60,20,1,"%")
      +sliderRow("rate","Interest rate",6,12,8.5,0.05,"% p.a.")
      +sliderRow("tenure","Loan tenure",5,30,20,1," years")
+     +sliderRow("split","Splitting with (1–4 people)",1,4,1,1," people")
      +'<div class="emi-out num"><span>Monthly EMI</span><div class="emi-val" id="emiVal"></div>'
      +'<div class="emi-rows"><div><span>Down payment</span><b id="emiDown"></b></div>'
+     +'<div><span>Down payment each</span><b id="emiDownEach"></b></div>'
      +'<div><span>Loan amount</span><b id="emiLoan"></b></div>'
-     +'<div><span>Total interest</span><b id="emiInterest"></b></div></div></div>'
-     +visitHTML;
+     +'<div><span>Total interest</span><b id="emiInterest"></b></div>'
+     +'<div><span>Your share / mo</span><b id="emiShare"></b></div></div></div>'
+     +visitHTML+offerCardHTML(p);
     var upd=function(){
       var down=+$("#calc-down").value, rate=+$("#calc-rate").value, yrs=+$("#calc-tenure").value;
+      var split=+$("#calc-split").value;
       $("#calc-down-val").textContent=down+"%";
       $("#calc-rate-val").textContent=rate.toFixed(2)+"% p.a.";
       $("#calc-tenure-val").textContent=yrs+" years";
+      $("#calc-split-val").textContent=split+(split===1?" person":" people");
       var downAmt=p.price*down/100, loan=p.price-downAmt, r=rate/1200, n=yrs*12;
       var emi=r>0?loan*r*Math.pow(1+r,n)/(Math.pow(1+r,n)-1):loan/n;
       $("#emiVal").textContent=inr(emi);
       $("#emiDown").textContent=inr(downAmt);
+      $("#emiDownEach").textContent=inr(downAmt/split);
       $("#emiLoan").textContent=inr(loan);
       $("#emiInterest").textContent=inr(emi*n-loan);
+      $("#emiShare").textContent=inr((emi+p.maintenance)/split)+(split>1?" · split "+split+" ways":"");
     };
-    ["down","rate","tenure"].forEach(function(k){$("#calc-"+k).addEventListener("input",upd)});
+    ["down","rate","tenure","split"].forEach(function(k){$("#calc-"+k).addEventListener("input",upd)});
     upd();
   } else {
     card.innerHTML='<h3>Rent affordability</h3><p class="calc-sub">A common rule of thumb: keep rent under 30% of take-home pay.</p>'
      +'<div class="slider-row"><div class="s-label"><span>Monthly take-home income</span><b class="num" id="inc-val"></b></div>'
      +'<input type="range" id="calc-income" min="30000" max="400000" step="5000" value="120000" aria-label="Monthly take-home income"></div>'
+     +sliderRow("split","Splitting with (1–4 people)",1,4,1,1," people")
      +'<div class="emi-out num"><span>Rent as share of income</span><div class="emi-val" id="rentShare"></div>'
      +'<div class="emi-rows"><div><span>Monthly rent</span><b>'+inr(p.price)+'</b></div>'
      +'<div><span>Maintenance</span><b>'+inr(p.maintenance)+'/mo</b></div>'
+     +'<div><span>Deposit each</span><b id="rentDepositEach"></b></div>'
+     +'<div><span>Your share / mo</span><b id="rentShareEach"></b></div>'
      +'<div><span>30% guideline cap</span><b id="rentCap"></b></div>'
      +'<div><span>Verdict</span><b id="rentVerdict"></b></div></div></div>'
-     +visitHTML;
+     +visitHTML+offerCardHTML(p);
     var updR=function(){
       var inc=+$("#calc-income").value, total=p.price+p.maintenance, share=total/inc*100;
+      var split=+$("#calc-split").value;
       $("#inc-val").textContent=inr(inc);
+      $("#calc-split-val").textContent=split+(split===1?" person":" people");
       $("#rentShare").textContent=share.toFixed(1)+"%";
       $("#rentCap").textContent=inr(inc*0.3);
       $("#rentVerdict").textContent=share<=30?"Comfortably affordable":share<=40?"A stretch — budget carefully":"Above the guideline";
+      $("#rentShareEach").textContent=inr(total/split)+(split>1?" · split "+split+" ways":"");
+      $("#rentDepositEach").textContent=p.deposit?inr(p.deposit/split):"—";
     };
-    $("#calc-income").addEventListener("input",updR); updR();
+    $("#calc-income").addEventListener("input",updR);
+    $("#calc-split").addEventListener("input",updR); updR();
   }
   var chosenSlot=null;
   var visitBtn=$("#visitBtn"), visitOk=$("#visitOk"), visitDate=$("#visitDate");
@@ -724,14 +817,76 @@ function renderCalc(p){
     }
     visitOk.scrollIntoView({behavior:"smooth",block:"nearest"});
   });
+  wireOfferCard(p);
 }
 function sliderRow(key,label,min,max,val,step,unit){
   return '<div class="slider-row"><div class="s-label"><span>'+label+'</span><b class="num" id="calc-'+key+'-val"></b></div>'
     +'<input type="range" id="calc-'+key+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+val+'" aria-label="'+label+'"></div>';
 }
 
+/* ================= Live Offer Room ================= */
+/* "Lock Offer / Bid" card, shown below Site Visit inside the
+   detail modal's calculator column. Offers are saved to local
+   state (so seeded listings work in the demo) and, when the
+   listing has a Supabase id, also recorded as a Pending purchase
+   in Supabase via createPurchase. */
+function offerPrefill(p){
+  if(p.mode==="rent") return p.price;
+  return Math.round(p.price*0.97/1000)*1000;
+}
+function offerCardHTML(p){
+  var list=offersFor(p.id);
+  var top=list.length?Math.max.apply(null,list.map(function(o){return o.price})):0;
+  return '<div class="visit offer-card"><h3>Lock Offer / Bid</h3>'
+   +'<p class="calc-sub">Make an offer on this home — the seller reviews it and the admin confirms it.</p>'
+   +'<div class="offer-stats"><span class="offer-stat"><b id="offerCount">'+list.length+'</b> offer'+(list.length===1?"":"s")+' placed</span>'
+   +'<span class="offer-stat">Top offer <b id="offerTop" class="num">'+(top?inr(top):"—")+'</b></span></div>'
+   +'<label for="offerAmount" style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)">Your offer (₹)</label>'
+   +'<input type="number" id="offerAmount" min="1" step="1000" value="'+offerPrefill(p)+'" aria-label="Your offer amount in rupees">'
+   +'<button type="button" class="btn btn-primary" id="offerBtn">Submit offer</button>'
+   +'<div class="visit-ok" id="offerOk" role="status"></div></div>';
+}
+function wireOfferCard(p){
+  var btn=$("#offerBtn"); if(!btn) return;
+  btn.addEventListener("click",function(){
+    var amt=+($("#offerAmount").value||0);
+    if(!amt||amt<=0){ toast("Enter an offer amount first"); return; }
+    var rec={propertyId:p.id,sbId:p.sbId||null,title:p.title,locality:p.locality,
+      buyer:(sessionUser&&sessionUser.name)||"A buyer",seller:"Owner",price:amt,
+      date:new Date().toISOString().slice(0,10),status:"Pending",source:"offer"};
+    (offersById[p.id]=offersById[p.id]||[]).push(rec);
+    saveOffers();
+    var list=offersById[p.id];
+    var top=Math.max.apply(null,list.map(function(o){return o.price}));
+    var c=$("#offerCount"); if(c) c.textContent=list.length;
+    var t=$("#offerTop"); if(t) t.textContent=inr(top);
+    var ok=$("#offerOk");
+    if(ok){ ok.textContent="Offer of "+inr(amt)+" submitted — Pending review."; ok.classList.add("show"); }
+    btn.textContent="Offer submitted ✓";
+    toast("Offer submitted — Pending review");
+    /* Record the offer in Supabase too, when this listing has a
+       Supabase id. The local copy above already shows, so a
+       Supabase failure never blocks the demo. */
+    if(p.sbId&&typeof createPurchase==="function"){
+      createPurchase({propertyId:p.sbId,sellerId:null,buyerName:rec.buyer,sellerName:"Owner",price:amt})
+        .then(function(row){ if(row&&row.id){ rec.sbRowId=row.id; saveOffers(); } })
+        .catch(function(){});
+    }
+  });
+}
+
 /* ================= Compare matrix ================= */
 var diffOnly=false;
+var vetoed=new Set();
+/* Clipboard fallback for browsers without navigator.clipboard. */
+function fallbackCopy(text){
+  try{
+    var ta=document.createElement("textarea");
+    ta.value=text; ta.style.position="fixed"; ta.style.opacity="0";
+    document.body.appendChild(ta); ta.select();
+    document.execCommand("copy"); document.body.removeChild(ta);
+  }catch(e){}
+}
 function openCompare(){
   if(compareIds.length<2)return;
   renderCompare();
@@ -747,6 +902,9 @@ function renderCompare(){
     {label:"Price per sq.ft",best:true,get:function(p){return fmtPpsf(p)},raw:function(p){return Math.round(ppsf(p))}},
     {label:"Monthly maintenance",get:function(p){return inr(p.maintenance)+"/mo"},raw:function(p){return p.maintenance}},
     {label:"Deposit",get:function(p){return p.deposit?inr(p.deposit):"—"},raw:function(p){return p.deposit||0}},
+    {label:"True monthly burn",get:function(p){return inr(analyzeListing(p).burn)+"/mo"},raw:function(p){return Math.round(analyzeListing(p).burn)}},
+    {label:"Price vs locality avg",get:function(p){return analyzeListing(p).verdictText},raw:function(p){return Math.round(analyzeListing(p).pct*10)/10}},
+    {label:"Red flags",get:function(p){var a=analyzeListing(p);return a.flags.length?a.badge+" — "+a.flags.join("; "):"None"},raw:function(p){return analyzeListing(p).flags.length}},
     {section:"Configuration"},
     {label:"Property type",get:function(p){return p.type},raw:function(p){return p.type}},
     {label:"Bedrooms",get:function(p){return p.bhk+" BHK"},raw:function(p){return p.bhk}},
@@ -773,6 +931,7 @@ function renderCompare(){
     if(diffOnly&&allSame)return;
     var vals=ps.map(function(p){
       var isBest=row.best&&ppsf(p)===bestPpsf;
+      var isVeto=vetoed.has(p.id);
       var content;
       if(row.amenity){
         content=row.get(p)?'<span class="yes">'+ICONS.check+'Yes</span>':'<span class="no">—</span>';
@@ -781,7 +940,7 @@ function renderCompare(){
       } else {
         content=esc(row.get(p))+(isBest?'<small>Lowest price per sq.ft</small>':"");
       }
-      return '<div class="cmp-val num'+(isBest?" best":(!allSame&&diffOnly?" diff":""))+'">'+content+'</div>';
+      return '<div class="cmp-val num'+(isBest?" best":(!allSame&&diffOnly?" diff":""))+(isVeto?" vetoed":"")+'">'+content+'</div>';
     }).join("");
     body+='<div class="cmp-row"><div class="cmp-label">'+esc(row.label)+'</div>'
       +'<div class="cmp-values" style="grid-template-columns:repeat('+n+',1fr)">'+vals+'</div></div>';
@@ -791,14 +950,20 @@ function renderCompare(){
    +'<button class="x-btn" data-close aria-label="Close comparison">'+ICONS.x+'</button></div>'
    +'<div class="compare-body">'
    +'<div class="cmp-tools"><label class="switch-wrap"><button class="switch'+(diffOnly?" on":"")+'" id="diffSwitch" role="switch" aria-checked="'+diffOnly+'" aria-label="Highlight differences only"></button>Highlight differences only</label>'
+   +'<button class="btn" id="copyCompare">Copy compare link</button>'
    +'<span class="cmp-note">The lowest price per sq.ft is marked <b style="color:var(--green-dark)">Best Value</b>.</span></div>'
    +'<div class="cmp-head"><div class="cmp-spacer"></div><div class="cmp-head-cards" style="grid-template-columns:repeat('+n+',1fr)">'
    +ps.map(function(p){
        var isBest=ppsf(p)===bestPpsf;
-       return '<div class="cmp-card"><img src="'+p.images[0]+'" alt="'+esc(p.title)+'">'
+       var isVeto=vetoed.has(p.id);
+       var deal=analyzeListing(p);
+       return '<div class="cmp-card'+(isVeto?" vetoed":"")+'"><img src="'+p.images[0]+'" alt="'+esc(p.title)+'">'
          +(isBest?'<span class="best-badge">'+ICONS.shield+'Best Value</span>':"")
+         +(isVeto?'<span class="vetoed-tag">Vetoed</span>':"")
          +'<div class="cc-body"><h4>'+esc(p.title)+'</h4><div class="cc-loc">'+esc(p.locality)+' · '+(p.mode==="buy"?"For Sale":"For Rent")+'</div>'
-         +'<div class="num" style="font-weight:800;font-family:\'Plus Jakarta Sans\',sans-serif;margin-top:4px">'+fmtPrice(p)+'</div></div></div>';
+         +'<div class="num" style="font-weight:800;font-family:\'Plus Jakarta Sans\',sans-serif;margin-top:4px">'+fmtPrice(p)+'</div>'
+         +'<div style="margin-top:6px">'+dealBadgeHTML(deal)+'</div>'
+         +'<button class="veto-btn" data-veto="'+p.id+'" aria-pressed="'+isVeto+'">'+(isVeto?"Undo veto":"✕ Veto / Dealbreaker")+'</button></div></div>';
      }).join("")
    +'</div></div>'+body
    +'<div style="display:flex;gap:10px;margin-top:28px;flex-wrap:wrap">'
@@ -806,6 +971,20 @@ function renderCompare(){
    +'</div></div>';
   $("#comparePanel [data-close]").addEventListener("click",function(){closeOverlay($("#compareOverlay"))});
   $("#diffSwitch").addEventListener("click",function(){diffOnly=!diffOnly;renderCompare()});
+  $("#copyCompare").addEventListener("click",function(){
+    var url=window.location.href.split("?")[0].split("#")[0]+"?compare="+compareIds.join(",");
+    var done=function(){ toast("Compare link copied — share it to open this exact comparison"); };
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      navigator.clipboard.writeText(url).then(done).catch(function(){ fallbackCopy(url); done(); });
+    } else { fallbackCopy(url); done(); }
+  });
+  $("#comparePanel").querySelectorAll("[data-veto]").forEach(function(b){
+    b.addEventListener("click",function(){
+      var id=+b.dataset.veto;
+      if(vetoed.has(id)) vetoed.delete(id); else vetoed.add(id);
+      renderCompare();
+    });
+  });
   $("#comparePanel").querySelectorAll("[data-cmp-view]").forEach(function(b){
     b.addEventListener("click",function(){closeOverlay($("#compareOverlay"));openDetail(+b.dataset.cmpView)});
   });
@@ -951,6 +1130,18 @@ function publishPost(){
 var appStarted = false;
 function startApp(){
   if(appStarted) return; appStarted = true;
+  /* ---- Shareable compare link: ?compare=1,2,3 ---- */
+  /* A link copied from the Compare view re-opens the same
+     comparison for anyone who opens it (same listing ids). */
+  try{
+    var cmpParam=new URLSearchParams(window.location.search).get("compare");
+    if(cmpParam){
+      cmpParam.split(",").forEach(function(s){
+        var id=+s;
+        if(id&&byId(id)&&compareIds.indexOf(id)===-1) compareIds.push(id);
+      });
+    }
+  }catch(e){}
   fillBudgets();
   render();
 
@@ -983,5 +1174,8 @@ function startApp(){
 
   /* ---- Merge Supabase listings (user-posted ones) ---- */
   syncSupabaseProperties();
+
+  /* ---- Open a shared comparison, if the link carried one ---- */
+  if(compareIds.length>=2) openCompare();
 }
 if(authResolved) startApp();

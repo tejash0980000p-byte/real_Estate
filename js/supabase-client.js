@@ -216,6 +216,21 @@ async function createPurchase({ propertyId, sellerId, buyerName, sellerName, pri
   return data;
 }
 
+// Change a purchase's status (admin Accept / Decline).
+// Returns true when Supabase accepted the update. The admin
+// dashboard still updates its local copy when this throws, so
+// the demo keeps working when the admin is not a Supabase user
+// (Row Level Security only lets the buyer, seller or an admin
+// account change a purchase row).
+async function updatePurchaseStatus(purchaseId, status) {
+  const { error } = await sbReady()
+    .from('purchases')
+    .update({ status })
+    .eq('id', purchaseId);
+  if (error) throw error;
+  return true;
+}
+
 // ============================================================
 // SITE VISITS + SAVED PROPERTIES
 // ============================================================

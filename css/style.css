@@ -503,3 +503,43 @@ body.auth-page{overflow:auto}
   .admin-wrap{padding:22px 16px 40px}
   .admin-card{padding:18px 16px}
 }
+
+/* ===== 18. BS Detector, Offer Room, split & compare extras ===== */
+/* Deal badges: green Fair Deal, amber Watch Out, red Red Flag. */
+.deal-badge{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:800;padding:5px 10px;border-radius:999px;white-space:nowrap}
+.deal-fair{background:var(--green-soft);color:var(--green-dark)}
+.deal-watch{background:#FEF3C7;color:#92400E}
+.deal-red{background:#FEF2F2;color:#991B1B}
+.deal-row{display:flex;align-items:center;gap:9px;margin-top:11px;flex-wrap:wrap}
+.deal-row .deal-burn{font-size:12.5px;font-weight:700;color:var(--muted)}
+.deal-row .deal-flag-note{font-size:12px;font-weight:700;color:#92400E}
+.deal-box{background:var(--sand);border:1px solid var(--line);border-radius:14px;padding:15px 17px;margin:16px 0 20px}
+.deal-box-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.deal-box-head .deal-burn{font-size:13.5px;color:var(--muted)}
+.deal-box-head .deal-burn b{color:var(--ink)}
+.deal-verdict{font-size:13.5px;font-weight:600;margin-top:9px}
+.deal-flags{list-style:none;margin:9px 0 0;padding:0;display:grid;gap:5px;font-size:13.5px;font-weight:600;color:#991B1B}
+
+/* --- Live Offer Room --- */
+.offer-card input[type=number]{display:block;width:100%;min-width:0;height:44px;border:1px solid var(--line);border-radius:11px;padding:0 12px;margin-bottom:11px;background:#fff}
+.offer-card input[type=number]:focus{border-color:var(--green);outline:none;box-shadow:0 0 0 3px var(--green-soft)}
+.offer-card .btn{width:100%;padding:12px}
+.offer-stats{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:13px}
+.offer-stat{background:#fff;border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:12.5px;font-weight:600;color:var(--muted)}
+.offer-stat b{color:var(--ink)}
+
+/* --- Compare veto & share --- */
+.veto-btn{margin-top:9px;width:100%;border:1px solid var(--line);background:#fff;color:var(--ink);font-weight:600;font-size:12.5px;padding:7px 10px;border-radius:9px}
+.veto-btn:hover{border-color:#DC2626;color:#991B1B}
+.cmp-card.vetoed{opacity:.45}
+.cmp-card.vetoed img{filter:grayscale(.7)}
+.vetoed-tag{position:absolute;top:9px;right:9px;background:#DC2626;color:#fff;font-size:11px;font-weight:800;padding:5px 9px;border-radius:999px}
+.cmp-val.vetoed{opacity:.45}
+
+/* --- Admin Accept / Decline --- */
+.mini-btn{border:1px solid var(--line);background:#fff;font-weight:700;font-size:12.5px;padding:6px 12px;border-radius:9px;white-space:nowrap}
+.mini-btn.ok{border-color:var(--green);color:var(--green-dark)}
+.mini-btn.ok:hover{background:var(--green-soft)}
+.mini-btn.no{border-color:#FECACA;color:#991B1B}
+.mini-btn.no:hover{background:#FEF2F2}
+.offer-tag{display:inline-block;margin-top:4px;background:var(--green-soft);color:var(--green-dark);border-radius:999px;padding:2px 9px;font-size:11.5px;font-weight:800}
