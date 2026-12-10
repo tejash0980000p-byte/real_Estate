@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<link rel="icon" href="data:,">
+<title>Admin dashboard — Nestora</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+<!-- Site styles: all CSS lives in css/style.css -->
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<!-- Admin header -->
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="logo" href="admin.html" aria-label="Nestora admin home">
+      <span class="logo-mark"><svg viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg></span>
+      Nestora
+    </a>
+    <nav class="nav-links" aria-label="Admin sections">
+      <button class="on">Purchases</button>
+    </nav>
+    <div class="nav-right">
+      <span class="user-chip"><span class="user-avatar" aria-hidden="true">A</span><span class="user-name">Admin</span></span>
+      <button class="btn" id="adminLogout">Log out</button>
+    </div>
+  </div>
+</header>
+<div class="wrap admin-wrap">
+  <!-- Admin summary -->
+  <section aria-label="Purchase summary">
+    <h1>Admin dashboard</h1>
+    <p class="auth-sub">Purchases made through Nestora.</p>
+    <div class="stat-grid">
+      <div class="stat-card"><span>Total purchases</span><b class="num" id="sumTotal">–</b></div>
+      <div class="stat-card"><span>Total value</span><b class="num" id="sumValue">–</b></div>
+      <div class="stat-card"><span>Pending</span><b class="num" id="sumPending">–</b></div>
+      <div class="stat-card"><span>Completed</span><b class="num" id="sumCompleted">–</b></div>
+    </div>
+  </section>
+  <!-- Purchases table -->
+  <section class="admin-card" aria-label="Purchase details">
+    <h2>Purchase details</h2>
+    <div class="table-scroll">
+      <table class="admin-table">
+        <thead><tr><th>Purchase ID</th><th>Property</th><th>Buyer</th><th>Seller</th><th>Price</th><th>Date</th><th>Status</th></tr></thead>
+        <tbody id="purchaseRows"></tbody>
+      </table>
+    </div>
+    <p class="admin-note">Demo data — these are sample purchase records for demonstration.</p>
+  </section>
+</div>
+
+<!-- Admin dashboard logic -->
+<script src="js/admin.js"></script>
+</body>
+</html>
