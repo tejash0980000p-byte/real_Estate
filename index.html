@@ -29,6 +29,10 @@
     </nav>
     <div class="nav-right">
       <span class="user-chip" id="userChip" hidden><span class="user-avatar" id="userAvatar" aria-hidden="true"></span><span class="user-name" id="userName"></span></span>
+      <button class="btn" id="analyticsBtn" aria-label="Open market analytics">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M4 19h16"/><path d="M7 15v-5"/><path d="M12 15V6"/><path d="M17 15v-8"/></svg>
+        <span class="analytics-word">Analytics</span>
+      </button>
       <button class="btn" id="savedBtn" aria-label="Open saved properties">
         <svg class="ic" viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg>
         <span class="saved-word">Saved</span> <span class="count-badge num" id="savedCount">0</span>
@@ -81,6 +85,45 @@
       </div>
       <div class="hero-stats num" id="heroStats"></div>
     </div>
+  </section>
+
+  <!-- Intro graphics & animated tour GIF -->
+  <section class="intro-strip" aria-label="How Nestora works">
+    <div class="intro-steps">
+      <div class="intro-step">
+        <span class="intro-ic"><svg class="ic" viewBox="0 0 24 24"><path d="m12 3 1.9 4.5L18.5 9l-4.6 1.5L12 15l-1.9-4.5L5.5 9l4.6-1.5z"/><path d="M5 17l.9 2.1L8 20l-2.1.9L5 23l-.9-2.1L2 20l2.1-.9z"/></svg></span>
+        <div><b>1. AI Smart Match</b><span>Describe your ideal home in plain English and rank matches instantly.</span></div>
+      </div>
+      <div class="intro-step">
+        <span class="intro-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 5-3.2 8.4-7 10-3.8-1.6-7-5-7-10V6z"/><path d="m9 12 2.2 2.2L15.5 10"/></svg></span>
+        <div><b>2. BS Detector</b><span>Spots overpriced ₹/sq.ft, high deposits, and true monthly burn upfront.</span></div>
+      </div>
+      <div class="intro-step">
+        <span class="intro-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M12 4v16M6 20h12"/><path d="M12 6 6 6l-2.5 6a3.6 3.6 0 0 0 5 0zM12 6l6 0 2.5 6a3.6 3.6 0 0 1-5 0z"/></svg></span>
+        <div><b>3. Compare &amp; Live Offer</b><span>Compare 4 homes side by side, split costs, veto, and submit bids live.</span></div>
+      </div>
+    </div>
+    <div class="intro-gif-card">
+      <img src="assets/nestora-tour.gif" alt="Animated walkthrough of Nestora AI Match, BS Detector and Comparison" class="intro-gif">
+      <div class="intro-gif-meta"><span class="live-dot"></span><b>Nestora Decision Engine</b><button type="button" class="reset-link" id="openAnalyticsFromIntro">View Market Analytics →</button></div>
+    </div>
+  </section>
+
+  <!-- AI Smart Match bar -->
+  <section class="ai-bar" aria-label="AI Smart Match">
+    <div class="ai-row">
+      <span class="ai-label">✨ AI Smart Match</span>
+      <input id="aiInput" type="text" placeholder="Try: 3 BHK in Indiranagar under 1.5 Cr with EV charging" aria-label="Describe the home you want">
+      <button type="button" class="btn btn-primary" id="aiBtn">Match homes</button>
+      <button type="button" class="btn" id="aiClear" hidden>Clear AI</button>
+    </div>
+    <div class="ai-presets">
+      <span class="ai-hint">Quick prompts:</span>
+      <button type="button" class="ai-chip" data-ai-prompt="3 BHK Indiranagar under 1.5 Cr with EV charging">3 BHK Indiranagar &lt; ₹1.5 Cr</button>
+      <button type="button" class="ai-chip" data-ai-prompt="Pet friendly rent under 60k">Pet-friendly rent &lt; ₹60k</button>
+      <button type="button" class="ai-chip" data-ai-prompt="Villa with swimming pool">Villa with swimming pool</button>
+    </div>
+    <div class="ai-summary" id="aiSummary" hidden></div>
   </section>
 
   <!-- Main: filters sidebar and property listings -->
@@ -179,6 +222,11 @@
 <!-- Post property modal -->
 <div class="overlay" id="postOverlay">
   <div class="panel post-panel" role="dialog" aria-modal="true" aria-label="Post a property" id="postPanel"></div>
+</div>
+
+<!-- Market analytics modal -->
+<div class="overlay" id="analyticsOverlay">
+  <div class="panel compare-panel analytics-panel" role="dialog" aria-modal="true" aria-label="Bengaluru Market Analytics" id="analyticsPanel"></div>
 </div>
 
 <!-- Saved drawer -->

@@ -230,7 +230,7 @@ function byId(id){return properties.find(function(p){return p.id===id})}
 /* ================= State ================= */
 var RANGES={buy:{min:5000000,max:45000000,step:500000},rent:{min:10000,max:120000,step:2500}};
 var state={mode:"buy",mineOnly:false,query:"",type:"All",bhk:new Set(),furnishing:new Set(),possession:new Set(),
-  amenities:new Set(),priceMin:RANGES.buy.min,priceMax:RANGES.buy.max,sort:"featured"};
+  amenities:new Set(),priceMin:RANGES.buy.min,priceMax:RANGES.buy.max,sort:"featured",aiText:"",aiParsed:null};
 var saved=new Set(), compareIds=[], carouselIdx={};
 var toastTimer=null;
 function toast(msg){
@@ -260,7 +260,9 @@ function filtered(){
     var ok=true; state.amenities.forEach(function(a){ if(p.amenities.indexOf(a)===-1) ok=false; });
     return ok;
   });
-  if(state.sort==="price-asc") list.sort(function(a,b){return a.price-b.price});
+  if(state.aiParsed && !state.mineOnly){
+    list.sort(function(a,b){return aiScore(b,state.aiParsed)-aiScore(a,state.aiParsed)});
+  } else if(state.sort==="price-asc") list.sort(function(a,b){return a.price-b.price});
   else if(state.sort==="price-desc") list.sort(function(a,b){return b.price-a.price});
   else if(state.sort==="ppsf") list.sort(function(a,b){return ppsf(a)-ppsf(b)});
   else if(state.sort==="newest") list.sort(function(a,b){return a.listed-b.listed});
@@ -275,11 +277,12 @@ function cardHTML(p){
   var imgs=p.images.map(function(src,i){return '<img src="'+src+'" alt="'+esc(p.title)+' — photo '+(i+1)+'" loading="lazy">'}).join("");
   var dots=p.images.map(function(_,i){return '<button data-dot="'+i+'" class="'+(i===idx?"on":"")+'" aria-label="Photo '+(i+1)+' of '+esc(p.title)+'"></button>'}).join("");
   var inCompare=compareIds.indexOf(p.id)>-1;
+  var aiPct=state.aiParsed&&!state.mineOnly?aiScore(p,state.aiParsed):0;
   return '<article class="card" data-id="'+p.id+'">'
    +'<div class="card-media" data-open="'+p.id+'" role="button" tabindex="0" aria-label="View details of '+esc(p.title)+'">'
    +'<div class="carousel" style="transform:translateX(-'+(idx*100)+'%)">'+imgs+'</div>'
    +'<div class="badge-row">'
-   +(p.mine?'<span class="badge mine">Your listing</span>':p.verified?'<span class="badge">'+ICONS.shield+'Verified</span>':'<span class="badge new">New listing</span>')
+   +(aiPct?'<span class="badge ai-match">✨ '+aiPct+'% Match</span>':p.mine?'<span class="badge mine">Your listing</span>':p.verified?'<span class="badge">'+ICONS.shield+'Verified</span>':'<span class="badge new">New listing</span>')
    +'<span class="badge mode-'+p.mode+'">'+(p.mode==="buy"?"For Sale":"For Rent")+'</span></div>'
    +'<button class="heart'+(saved.has(p.id)?" on":"")+'" data-save="'+p.id+'" aria-label="'+(saved.has(p.id)?"Remove from saved":"Save ")+esc(p.title)+'" aria-pressed="'+saved.has(p.id)+'">'+ICONS.heart+'</button>'
    +'<button class="car-btn prev" data-car="-1" aria-label="Previous photo">'+ICONS.chevL+'</button>'
@@ -294,7 +297,9 @@ function cardHTML(p){
    +'<div class="card-foot">'
    +'<button class="compare-btn'+(inCompare?" on":"")+'" data-compare="'+p.id+'" aria-pressed="'+inCompare+'">'+(inCompare?"✓ In Compare":"+ Compare")+'</button>'
    +'<button class="btn details-btn" data-open="'+p.id+'">View details</button>'
-   +'</div></div></article>';
+   +'</div>'
+   +(p.mine?'<div class="mine-actions"><button type="button" class="btn-edit" data-edit="'+p.id+'">Edit</button><button type="button" class="btn-del" data-delete="'+p.id+'">Delete</button></div>':"")
+   +'</div></article>';
 }
 function render(){
   var list=filtered();
@@ -353,8 +358,13 @@ function renderChips(){
 }
 function clearFilters(){
   state.query="";state.type="All";state.bhk.clear();state.furnishing.clear();state.possession.clear();state.amenities.clear();
+  state.aiText="";state.aiParsed=null;
   var r=RANGES[state.mode];state.priceMin=r.min;state.priceMax=r.max;
   $("#locInput").value="";$("#typeSelect").value="All";$("#budgetSelect").value="any";
+  var aiIn=$("#aiInput"), aiClr=$("#aiClear"), aiSum=$("#aiSummary");
+  if(aiIn) aiIn.value="";
+  if(aiClr) aiClr.hidden=true;
+  if(aiSum){ aiSum.hidden=true; aiSum.textContent=""; }
 }
 function resetFilters(){clearFilters();render()}
 
@@ -485,10 +495,13 @@ document.addEventListener("click",function(e){if(!e.target.closest(".field"))acL
 /* ================= Grid interactions ================= */
 $("#grid").addEventListener("click",function(e){
   var save=e.target.closest("[data-save]"), cmp=e.target.closest("[data-compare]"),
+      edit=e.target.closest("[data-edit]"), del=e.target.closest("[data-delete]"),
       car=e.target.closest("[data-car]"), dot=e.target.closest("[data-dot]"),
       open=e.target.closest("[data-open]");
   if(save){toggleSave(+save.dataset.save);return}
   if(cmp){toggleCompare(+cmp.dataset.compare);return}
+  if(edit){openEdit(+edit.dataset.edit);return}
+  if(del){deleteListing(+del.dataset.delete);return}
   var card=e.target.closest(".card"); if(!card) return;
   var id=+card.dataset.id, p=byId(id);
   if(car||dot){
@@ -699,7 +712,9 @@ function openDetail(id){
      }).join("")+'</div>'
    +'<div style="display:flex;gap:10px;margin-top:26px;flex-wrap:wrap">'
    +'<button class="btn" id="detailSave">'+ICONS.heart+(saved.has(p.id)?" Saved":" Save this home")+'</button>'
-   +'<button class="btn" id="detailCompare">'+ICONS.scale+(compareIds.indexOf(p.id)>-1?" In comparison":"+ Add to compare")+'</button></div>'
+   +'<button class="btn" id="detailCompare">'+ICONS.scale+(compareIds.indexOf(p.id)>-1?" In comparison":"+ Add to compare")+'</button>'
+   +(p.mine?'<button class="btn" id="detailEdit">Edit listing</button><button class="btn" id="detailDelete" style="color:#991B1B;border-color:#FECACA">Delete</button>':"")
+   +'</div>'
    +'</div><div><div class="calc-card" id="calcCard"></div></div>'
    +'</div></div>';
   openOverlay("#detailOverlay");
@@ -713,6 +728,8 @@ function openDetail(id){
   });
   $("#detailSave").addEventListener("click",function(){toggleSave(p.id);openDetail(p.id)});
   $("#detailCompare").addEventListener("click",function(){toggleCompare(p.id);openDetail(p.id)});
+  if($("#detailEdit")) $("#detailEdit").addEventListener("click",function(){closeOverlay($("#detailOverlay"));openEdit(p.id)});
+  if($("#detailDelete")) $("#detailDelete").addEventListener("click",function(){closeOverlay($("#detailOverlay"));deleteListing(p.id)});
   renderCalc(p);
 }
 function renderCalc(p){
@@ -952,10 +969,15 @@ function renderCompare(){
     body+='<div class="cmp-row"><div class="cmp-label">'+esc(row.label)+'</div>'
       +'<div class="cmp-values" style="grid-template-columns:repeat('+n+',1fr)">'+vals+'</div></div>';
   });
+  var bestVal=ps.slice().sort(function(a,b){return ppsf(a)-ppsf(b)})[0];
+  var bestWalk=ps.slice().sort(function(a,b){return b.walk-a.walk})[0];
+  var aiVerdict='<b>✨ AI Tradeoff Verdict:</b> <span>'+esc(bestVal.title)+'</span> offers the lowest cost per sq.ft ('+fmtPpsf(bestVal)+')'
+    +(bestWalk&&bestWalk.id!==bestVal.id?', while <span>'+esc(bestWalk.title)+'</span> leads on walkability ('+bestWalk.walk+'/100).':' and also leads on walkability ('+bestVal.walk+'/100).');
   $("#comparePanel").innerHTML=
    '<div class="panel-head"><div><h2>Compare properties</h2><div class="sub num">'+n+' homes side by side</div></div>'
    +'<button class="x-btn" data-close aria-label="Close comparison">'+ICONS.x+'</button></div>'
    +'<div class="compare-body">'
+   +'<div class="ai-cmp-verdict">'+aiVerdict+'</div>'
    +'<div class="cmp-tools"><label class="switch-wrap"><button class="switch'+(diffOnly?" on":"")+'" id="diffSwitch" role="switch" aria-checked="'+diffOnly+'" aria-label="Highlight differences only"></button>Highlight differences only</label>'
    +'<button class="btn" id="copyCompare">Copy compare link</button>'
    +'<span class="cmp-note">The lowest price per sq.ft is marked <b style="color:var(--green-dark)">Best Value</b>.</span></div>'
@@ -997,9 +1019,31 @@ function renderCompare(){
   });
 }
 
-/* ================= Post a property ================= */
-var postStep=1, postDraft={};
-function openPost(){postStep=1;postDraft={mode:state.mode,amenities:[]};renderPost();openOverlay("#postOverlay")}
+/* ================= Post / Edit / Delete a property ================= */
+var postStep=1, postDraft={}, editingId=null;
+function openPost(){editingId=null;postStep=1;postDraft={mode:state.mode,amenities:[]};renderPost();openOverlay("#postOverlay")}
+function openEdit(id){
+  var p=byId(id); if(!p)return;
+  editingId=id; postStep=1;
+  postDraft={mode:p.mode,type:p.type,title:p.title,locality:p.locality,price:p.price,
+    bhk:p.bhk,baths:p.baths,area:p.area,floor:p.floor==="—"?"":p.floor,
+    furnishing:p.furnishing,possession:p.possession,desc:p.desc,amenities:p.amenities.slice()};
+  renderPost(); openOverlay("#postOverlay");
+}
+function deleteListing(id){
+  var idx=properties.findIndex(function(x){return x.id===id});
+  if(idx===-1)return;
+  var p=properties[idx];
+  properties.splice(idx,1);
+  saved.delete(id);
+  vetoed.delete(id);
+  var ci=compareIds.indexOf(id); if(ci>-1) compareIds.splice(ci,1);
+  if(p.sbId && typeof deleteProperty==="function"){
+    deleteProperty(p.sbId).catch(function(){});
+  }
+  render();
+  toast("Listing deleted from My Listings");
+}
 $("#postBtn").addEventListener("click",openPost);
 function fieldHTML(id,label,inner,full){
   return '<div class="'+(full?"full":"")+'"><label for="pf-'+id+'">'+label+'</label>'+inner+'</div>';
@@ -1045,7 +1089,7 @@ function renderPost(){
      +'</div>';
   }
   $("#postPanel").innerHTML=
-   '<div class="panel-head"><div><h2>Post a property</h2><div class="sub">Step '+postStep+' of 3</div></div>'
+   '<div class="panel-head"><div><h2>'+(editingId?"Edit property":"Post a property")+'</h2><div class="sub">Step '+postStep+' of 3</div></div>'
    +'<button class="x-btn" data-close aria-label="Close post a property">'+ICONS.x+'</button></div>'
    +'<div class="post-body"><div class="steps">'
    +[1,2,3].map(function(i){return '<div class="step-dot'+(i<=postStep?" on":"")+'"></div>'}).join("")
@@ -1053,7 +1097,7 @@ function renderPost(){
    +'<div class="form-err" id="postErr" role="alert"></div>'
    +'<div class="post-foot">'
    +(postStep>1?'<button class="btn" id="postBack">Back</button>':'<button class="btn" data-close>Cancel</button>')
-   +'<button class="btn btn-primary" id="postNext">'+(postStep===3?"Publish listing":"Continue")+'</button>'
+   +'<button class="btn btn-primary" id="postNext">'+(postStep===3?(editingId?"Save changes":"Publish listing"):"Continue")+'</button>'
    +'</div></div>';
   $("#postPanel").querySelectorAll("[data-close]").forEach(function(b){
     b.addEventListener("click",function(){closeOverlay($("#postOverlay"))});
@@ -1092,6 +1136,34 @@ function collectPost(){
 }
 function publishPost(){
   var d=postDraft;
+  if(editingId){
+    var existing=byId(editingId);
+    if(existing){
+      existing.mode=d.mode; existing.type=d.type; existing.title=d.title.trim();
+      existing.locality=d.locality; existing.price=+d.price; existing.area=+d.area;
+      existing.bhk=+d.bhk; existing.baths=+d.baths; existing.floor=d.floor||"—";
+      existing.furnishing=d.furnishing; existing.possession=d.possession;
+      existing.maintenance=d.mode==="rent"?3000:5000;
+      existing.deposit=d.mode==="rent"?+d.price*5:null;
+      existing.amenities=d.amenities.slice();
+      if(d.desc&&d.desc.trim()) existing.desc=d.desc.trim();
+      if(existing.sbId && typeof updateProperty==="function"){
+        updateProperty(existing.sbId,{
+          title:existing.title, locality:existing.locality, property_type:existing.type,
+          listing_type:existing.mode, price:existing.mode==="rent"?null:existing.price,
+          monthly_rent:existing.mode==="rent"?existing.price:null,
+          bhk:existing.bhk, baths:existing.baths, area_sqft:existing.area, floor:existing.floor,
+          furnishing:existing.furnishing, possession:existing.possession,
+          maintenance:existing.maintenance, deposit:existing.deposit, description:existing.desc
+        }).catch(function(){});
+      }
+    }
+    editingId=null;
+    closeOverlay($("#postOverlay"));
+    showMyListings(true);
+    toast("Listing updated");
+    return;
+  }
   var pool=[IMG.apt1,IMG.liv4,IMG.bed1,IMG.liv3];
   var p={
     id:Math.max.apply(null,properties.map(function(x){return x.id}))+1,
@@ -1149,6 +1221,160 @@ function publishPost(){
     finishPost(false);
   }
 }
+
+/* ================= AI Smart Match ================= */
+function parseAIQuery(text){
+  var q=(text||"").toLowerCase(), res={mode:null,locality:null,type:null,bhk:null,maxPrice:null,furnishing:null,possession:null,amenities:[]};
+  if(/\b(rent|rental|lease|monthly|month|pg|\/mo)\b/.test(q) || /\b\d+\s*k\b/.test(q)) res.mode="rent";
+  else if(/\b(buy|sale|purchase|invest|cr|crore|lakh)\b/.test(q)) res.mode="buy";
+  LOCALITIES.forEach(function(l){
+    var key=l.toLowerCase().replace(" layout","");
+    if(q.indexOf(key)>-1) res.locality=l;
+  });
+  if(/villa/.test(q)) res.type="Villa";
+  else if(/penthouse/.test(q)) res.type="Penthouse";
+  else if(/studio/.test(q)) res.type="Studio";
+  else if(/independent|house/.test(q)) res.type="Independent House";
+  else if(/apartment|flat|bhk/.test(q)) res.type=/apartment|flat/.test(q)?"Apartment":null;
+  var bhkM=q.match(/(\d)\s*\+?\s*bhk/);
+  if(bhkM) res.bhk=Math.min(4,Math.max(1,+bhkM[1]));
+  else if(/studio/.test(q)) res.bhk=1;
+  var crM=q.match(/(\d+(?:\.\d+)?)\s*(?:cr|crore)/);
+  var lkM=q.match(/(\d+(?:\.\d+)?)\s*(?:l|lac|lakh|lakhs)/);
+  var kM=q.match(/(\d+(?:\.\d+)?)\s*k\b/);
+  if(crM){ res.maxPrice=Math.round(+crM[1]*10000000); if(!res.mode) res.mode="buy"; }
+  else if(lkM){ res.maxPrice=Math.round(+lkM[1]*100000); if(!res.mode) res.mode="buy"; }
+  else if(kM){ res.maxPrice=Math.round(+kM[1]*1000); res.mode="rent"; }
+  if(/semi/.test(q)) res.furnishing="Semi-Furnished";
+  else if(/unfurnished/.test(q)) res.furnishing="Unfurnished";
+  else if(/furnished/.test(q)) res.furnishing="Fully Furnished";
+  if(/ready/.test(q)) res.possession="Ready to Move";
+  else if(/immediate/.test(q)) res.possession="Immediate";
+  else if(/construction/.test(q)) res.possession="Under Construction";
+  [["pool","Swimming Pool"],["ev","EV Charging"],["pet","Pet Friendly"],["parking","Covered Parking"],
+   ["gym","Gym & Clubhouse"],["security","24/7 Security"],["backup","Power Backup"]].forEach(function(pair){
+    if(q.indexOf(pair[0])>-1) res.amenities.push(pair[1]);
+  });
+  return res;
+}
+function aiScore(p,parsed){
+  if(!parsed) return 0;
+  var score=68;
+  if(parsed.locality && p.locality===parsed.locality) score+=10;
+  if(parsed.bhk && (p.bhk>=4?4:p.bhk)===parsed.bhk) score+=8;
+  if(parsed.type && p.type===parsed.type) score+=5;
+  if(parsed.maxPrice && p.price<=parsed.maxPrice) score+=6;
+  parsed.amenities.forEach(function(a){ if(p.amenities.indexOf(a)>-1) score+=4; });
+  var deal=analyzeListing(p);
+  if(deal.badge==="Fair Deal") score+=5;
+  else if(deal.badge==="Red Flag") score-=8;
+  if(p.walk>=80) score+=3;
+  return Math.max(55,Math.min(99,score));
+}
+function applyAIMatch(text){
+  var raw=(text||"").trim();
+  if(!raw){ toast("Describe what kind of home you want first"); return; }
+  var parsed=parseAIQuery(raw);
+  state.mineOnly=false;
+  if(parsed.mode && parsed.mode!==state.mode){
+    state.mode=parsed.mode;
+    $("#modeBuy").classList.toggle("on",state.mode==="buy"); $("#modeRent").classList.toggle("on",state.mode==="rent");
+    $("#modeBuy").setAttribute("aria-selected",state.mode==="buy"); $("#modeRent").setAttribute("aria-selected",state.mode==="rent");
+    fillBudgets();
+  }
+  clearFilters();
+  state.aiText=raw; state.aiParsed=parsed;
+  $("#aiInput").value=raw;
+  if(parsed.locality){ state.query=parsed.locality; $("#locInput").value=parsed.locality; }
+  if(parsed.type){ state.type=parsed.type; $("#typeSelect").value=parsed.type; }
+  if(parsed.bhk) state.bhk.add(parsed.bhk);
+  if(parsed.furnishing) state.furnishing.add(parsed.furnishing);
+  if(parsed.possession) state.possession.add(parsed.possession);
+  parsed.amenities.forEach(function(a){ state.amenities.add(a); });
+  var r=RANGES[state.mode];
+  if(parsed.maxPrice){
+    state.priceMin=r.min;
+    state.priceMax=Math.max(r.min,Math.min(r.max,parsed.maxPrice));
+    $("#budgetSelect").value="custom";
+  }
+  render();
+  var matches=filtered();
+  var tags=[];
+  tags.push(state.mode==="rent"?"Rent":"Buy");
+  if(parsed.bhk) tags.push(parsed.bhk+" BHK");
+  if(parsed.locality) tags.push(parsed.locality);
+  if(parsed.type) tags.push(parsed.type);
+  if(parsed.maxPrice) tags.push("Max "+fmtShort(state.mode,parsed.maxPrice));
+  if(parsed.amenities.length) tags.push(parsed.amenities.join(", "));
+  var sum=$("#aiSummary");
+  sum.innerHTML="✨ <b>AI matched "+matches.length+" home"+(matches.length===1?"":"s")+"</b> ("+esc(tags.join(" · "))+")"
+    +(matches[0]?" — Top pick: <b>"+esc(matches[0].title)+"</b> ("+aiScore(matches[0],parsed)+"% match)":"");
+  sum.hidden=false;
+  $("#aiClear").hidden=false;
+  $("#listings").scrollIntoView({behavior:"smooth"});
+}
+$("#aiBtn").addEventListener("click",function(){applyAIMatch($("#aiInput").value)});
+$("#aiInput").addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();applyAIMatch(this.value)}});
+$("#aiClear").addEventListener("click",function(){resetFilters();toast("AI match cleared")});
+document.querySelectorAll("[data-ai-prompt]").forEach(function(b){
+  b.addEventListener("click",function(){applyAIMatch(b.dataset.aiPrompt)});
+});
+
+/* ================= Bengaluru Market Analytics ================= */
+function openAnalytics(){renderAnalytics();openOverlay("#analyticsOverlay");$("#analyticsPanel").scrollTop=0}
+function saneBuy(p){ var v=ppsf(p); return p.mode==="buy"&&v>=1500&&v<=50000; }
+function saneRent(p){ var v=ppsf(p); return p.mode==="rent"&&v>=10&&v<=250; }
+function renderAnalytics(){
+  var allBuys=properties.filter(function(p){return p.mode==="buy"});
+  var allRents=properties.filter(function(p){return p.mode==="rent"});
+  var buys=allBuys.filter(saneBuy); if(!buys.length) buys=allBuys;
+  var rents=allRents.filter(saneRent); if(!rents.length) rents=allRents;
+  var avgBuyPpsf=buys.length?Math.round(buys.reduce(function(s,p){return s+ppsf(p)},0)/buys.length):0;
+  var avgRentPpsf=rents.length?Math.round(rents.reduce(function(s,p){return s+ppsf(p)},0)/rents.length):0;
+  var fair=0, watch=0, red=0;
+  properties.forEach(function(p){
+    var b=analyzeListing(p).badge;
+    if(b==="Fair Deal") fair++; else if(b==="Watch Out") watch++; else red++;
+  });
+  var fairPct=properties.length?Math.round(fair/properties.length*100):0;
+  var locStats=LOCALITIES.map(function(l){
+    var b=buys.filter(function(p){return p.locality===l});
+    var rn=rents.filter(function(p){return p.locality===l});
+    var bp=b.length?Math.round(b.reduce(function(s,p){return s+ppsf(p)},0)/b.length):0;
+    var rp=rn.length?Math.round(rn.reduce(function(s,p){return s+ppsf(p)},0)/rn.length):0;
+    var yld=(bp&&rp)?((rp*12)/bp*100).toFixed(1):"—";
+    return {loc:l,buyPpsf:bp,rentPpsf:rp,yieldPct:yld};
+  });
+  var maxBuy=Math.max.apply(null,locStats.map(function(x){return x.buyPpsf}).concat([1]));
+  $("#analyticsPanel").innerHTML=
+   '<div class="panel-head"><div><h2>Bengaluru Market Analytics</h2><div class="sub num">Live insights across '+properties.length+' active listings</div></div>'
+   +'<button class="x-btn" data-close aria-label="Close market analytics">'+ICONS.x+'</button></div>'
+   +'<div class="ana-body">'
+   +'<div class="ana-kpis num">'
+   +'<div class="ana-kpi"><span>Active listings</span><b>'+properties.length+'</b></div>'
+   +'<div class="ana-kpi"><span>Avg Buy ₹/sq.ft</span><b>₹'+avgBuyPpsf.toLocaleString("en-IN")+'</b></div>'
+   +'<div class="ana-kpi"><span>Avg Rent ₹/sq.ft</span><b>₹'+avgRentPpsf.toLocaleString("en-IN")+'/mo</b></div>'
+   +'<div class="ana-kpi"><span>Fair Deal share</span><b>'+fairPct+'%</b></div>'
+   +'</div>'
+   +'<div class="ana-grid">'
+   +'<div class="ana-card"><h3>Avg Sale Price per sq.ft by Locality</h3><div class="ana-bars">'
+   +locStats.map(function(x){
+     var w=Math.round((x.buyPpsf/maxBuy)*100);
+     return '<div class="ana-bar-row"><div class="ana-bar-head"><span>'+esc(x.loc)+'</span><span class="num">₹'+x.buyPpsf.toLocaleString("en-IN")+'/sq.ft · Yield '+x.yieldPct+'%</span></div>'
+       +'<div class="ana-bar-track"><div class="ana-bar-fill" style="width:'+w+'%"></div></div></div>';
+   }).join("")
+   +'</div></div>'
+   +'<div class="ana-card"><h3>BS Detector Health Breakdown</h3>'
+   +'<div class="ana-health num">'
+   +'<div class="ana-hrow"><span class="deal-badge deal-fair">Fair Deal</span><b>'+fair+' listings</b></div>'
+   +'<div class="ana-hrow"><span class="deal-badge deal-watch">Watch Out</span><b>'+watch+' listings</b></div>'
+   +'<div class="ana-hrow"><span class="deal-badge deal-red">Red Flag</span><b>'+red+' listings</b></div>'
+   +'</div><p style="font-size:12.5px;color:var(--muted);margin:14px 0 0;line-height:1.5">Computed live from locality ₹/sq.ft benchmarks, deposit-to-rent ratios, and monthly maintenance burn.</p></div>'
+   +'</div></div>';
+  $("#analyticsPanel [data-close]").addEventListener("click",function(){closeOverlay($("#analyticsOverlay"))});
+}
+$("#analyticsBtn").addEventListener("click",openAnalytics);
+if($("#openAnalyticsFromIntro")) $("#openAnalyticsFromIntro").addEventListener("click",openAnalytics);
 
 /* ================= Init ================= */
 /* First paint uses the seeded listings, then Supabase rows are

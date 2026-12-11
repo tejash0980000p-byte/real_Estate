@@ -179,6 +179,34 @@ async function getMyListings() {
   return data;
 }
 
+// Update one of the logged-in seller's listings.
+async function updateProperty(propertyId, fields) {
+  const user = await getCurrentUser();
+  if (!user) throw new Error('Please log in first.');
+  const { data, error } = await sbReady()
+    .from('properties')
+    .update(fields)
+    .eq('id', propertyId)
+    .eq('seller_id', user.id)
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+// Delete one of the logged-in seller's listings.
+async function deleteProperty(propertyId) {
+  const user = await getCurrentUser();
+  if (!user) throw new Error('Please log in first.');
+  const { error } = await sbReady()
+    .from('properties')
+    .delete()
+    .eq('id', propertyId)
+    .eq('seller_id', user.id);
+  if (error) throw error;
+  return true;
+}
+
 // ============================================================
 // PURCHASES — for the admin dashboard (admin.html)
 // ============================================================
